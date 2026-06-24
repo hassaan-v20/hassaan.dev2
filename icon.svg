@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="16" fill="#1d3557"/>
+  <polygon points="64,28 112,48 64,68 16,48" fill="#f1c40f"/>
+  <polygon points="64,68 16,48 16,58 64,78 112,58 112,48" fill="#e0a800"/>
+  <rect x="84" y="55" width="4" height="22" fill="#f1c40f"/>
+  <circle cx="86" cy="80" r="5" fill="#e63946"/>
+  <text x="64" y="108" font-family="Arial" font-size="20" fill="#ffffff" text-anchor="middle">COLLEGE</text>
+</svg>
