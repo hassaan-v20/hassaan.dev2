@@ -228,14 +228,24 @@ func _add_box(parent: Node3D, size: Vector3, pos: Vector3, c: Color, collide := 
 # ---- school dimensions ---------------------------------------------------
 const WALL_H := 6.0
 const WALL_T := 0.4
-const ROOM_DEPTH := 10.0           # z extent of each classroom
+const CORR_HALF := 3.0             # central corridor half-width (x: -3..3)
+const ROOMS_PER_SIDE := 4
+const ROOM_DEPTH := 13.5           # 4 × 13.5 = 54 = full length → rooms tile flush, no gaps
 const DOOR_W := 3.2
 const DOOR_H := 3.4
 const WOOD := Color(0.40, 0.26, 0.15)
 const WOOD_DARK := Color(0.30, 0.19, 0.10)
+const WALL_C := Color(0.93, 0.94, 0.96)        # clean white classroom / corridor walls
+const ROOM_LIGHT := Color(1.0, 1.0, 1.0)       # uniform white room lighting
+const TEACHER_CLOTH := Color(0.32, 0.34, 0.40) # identical faculty attire in every room
 const FOOT_X := 16.0               # building half-width  (x: -16..16)
 const FOOT_Z := 27.0               # building half-length (z: -27..27)
-const ROOM_Z := [-18.0, -6.0, 6.0, 18.0]   # 4 rooms per corridor side
+# subject -> short caption shown next to the doodle on the corridor wall
+const DOODLE_CAPTION := {
+	"Mathematics":      "÷  log\n√   π",
+	"History":          "1492",
+	"Economics":        "$",
+}
 
 func _build_environment() -> void:
 	# Sky + ambient light
@@ -246,20 +256,73 @@ func _build_environment() -> void:
 	sky_mat.sky_horizon_color = Color(0.78, 0.85, 0.95)
 	sky_mat.ground_bottom_color = Color(0.30, 0.32, 0.36)
 	sky.sky_material = sky_mat
+	sky.radiance_size = Sky.RADIANCE_SIZE_512
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	env.ambient_light_energy = 1.0
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+
+	# --- Cinematic tonemapping & exposure ---
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_white = 6.0
+
+	# --- Screen-space ambient occlusion ---
 	env.ssao_enabled = true
+	env.ssao_radius = 2.0
+	env.ssao_intensity = 3.0
+	env.ssao_detail = 1.0
+
+	# --- Screen-space indirect lighting (bounce light) ---
+	env.ssil_enabled = true
+	env.ssil_radius = 6.0
+	env.ssil_intensity = 1.5
+
+	# --- Screen-space reflections ---
+	env.ssr_enabled = true
+	env.ssr_max_steps = 128
+	env.ssr_fade_in = 0.15
+	env.ssr_fade_out = 2.0
+
+	# --- Real-time global illumination (SDFGI) ---
+	env.sdfgi_enabled = true
+	env.sdfgi_use_occlusion = true
+	env.sdfgi_bounce_feedback = 0.75
+	env.sdfgi_cascades = 6
+	env.sdfgi_min_cell_size = 0.05
+
+	# --- Bloom / glow ---
+	env.glow_enabled = true
+	env.glow_intensity = 1.0
+	env.glow_strength = 1.1
+	env.glow_bloom = 0.25
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+	env.glow_hdr_threshold = 0.9
+
+	# --- Volumetric fog (atmosphere / light shafts) ---
+	env.volumetric_fog_enabled = true
+	env.volumetric_fog_density = 0.015
+	env.volumetric_fog_albedo = Color(0.90, 0.92, 1.0)
+	env.volumetric_fog_gi_inject = 1.0
+	env.volumetric_fog_length = 96.0
+
+	# --- Subtle color grading ---
+	env.adjustment_enabled = true
+	env.adjustment_brightness = 1.02
+	env.adjustment_contrast = 1.06
+	env.adjustment_saturation = 1.10
+
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
 
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-52, -45, 0)
-	sun.light_energy = 0.6
+	sun.light_energy = 1.1
+	sun.light_color = Color(1.0, 0.97, 0.92)
 	sun.shadow_enabled = true
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_max_distance = 120.0
+	sun.shadow_blur = 1.0
 	add_child(sun)
 
 	# Solid floor collision under the whole building
@@ -270,15 +333,15 @@ func _build_environment() -> void:
 	# Ceiling over the whole school
 	_add_box(self, Vector3(2 * FOOT_X + 1, WALL_T, 2 * FOOT_Z + 1), Vector3(0, WALL_H + 0.1, 0), Color(0.90, 0.90, 0.93), false)
 
-	# Outer perimeter — wooden walls
-	_add_box(self, Vector3(2 * FOOT_X, WALL_H, WALL_T), Vector3(0, WALL_H / 2, -FOOT_Z), WOOD)
-	_add_box(self, Vector3(2 * FOOT_X, WALL_H, WALL_T), Vector3(0, WALL_H / 2,  FOOT_Z), WOOD)
-	_add_box(self, Vector3(WALL_T, WALL_H, 2 * FOOT_Z), Vector3(-FOOT_X, WALL_H / 2, 0), WOOD)
-	_add_box(self, Vector3(WALL_T, WALL_H, 2 * FOOT_Z), Vector3( FOOT_X, WALL_H / 2, 0), WOOD)
+	# Outer perimeter — clean white walls
+	_add_box(self, Vector3(2 * FOOT_X, WALL_H, WALL_T), Vector3(0, WALL_H / 2, -FOOT_Z), WALL_C)
+	_add_box(self, Vector3(2 * FOOT_X, WALL_H, WALL_T), Vector3(0, WALL_H / 2,  FOOT_Z), WALL_C)
+	_add_box(self, Vector3(WALL_T, WALL_H, 2 * FOOT_Z), Vector3(-FOOT_X, WALL_H / 2, 0), WALL_C)
+	_add_box(self, Vector3(WALL_T, WALL_H, 2 * FOOT_Z), Vector3( FOOT_X, WALL_H / 2, 0), WALL_C)
 
-	# Corridor lighting
+	# Corridor lighting (white)
 	for cz in [-20, -10, 0, 10, 20]:
-		_add_ceiling_light(Vector3(0, WALL_H - 0.6, cz), Color(1, 0.97, 0.9), 2.0, 16.0)
+		_add_ceiling_light(Vector3(0, WALL_H - 0.6, cz), ROOM_LIGHT, 2.2, 16.0)
 
 func _build_wooden_floor() -> void:
 	# dark substrate so the gaps between boards read as plank seams
@@ -323,51 +386,49 @@ func _add_ceiling_light(pos: Vector3, c: Color, energy: float, rng: float) -> vo
 	_add_box(self, Vector3(1.0, 0.1, 1.0), pos + Vector3(0, 0.35, 0), Color(1, 1, 0.85), false, 0.6)
 
 func _build_stations() -> void:
-	# 4 subjects on the left (door faces +x), 4 on the right (door faces -x)
-	var left := subjects.slice(0, 4)
-	var right := subjects.slice(4, 8)
-	_build_wing(left,  -FOOT_X, -3.0, true)    # outer wall x=-16, corridor wall x=-3
-	_build_wing(right,  3.0,  FOOT_X, false)   # corridor wall x=3,  outer wall x=16
+	# Two symmetric wings off a central corridor; 4 identical rooms on each side.
+	_build_wing(subjects.slice(0, 4), -1.0)   # left  wing  (rooms x: -16 .. -3)
+	_build_wing(subjects.slice(4, 8),  1.0)   # right wing  (rooms x:   3 .. 16)
 
-func _build_wing(subj_list: Array, x_outer: float, x_corridor: float, face_pos_x: bool) -> void:
-	var corridor_x := x_corridor
-	var x_lo: float = min(x_outer, x_corridor)
-	var x_hi: float = max(x_outer, x_corridor)
-	var room_w := x_hi - x_lo
+func _build_wing(subj_list: Array, dir: float) -> void:
+	# dir = -1 → wing on the -x side, +1 → +x side.  Fully mirror-symmetric.
+	var inner_x := dir * CORR_HALF                  # corridor wall (carries the doorways)
+	var cx := dir * (CORR_HALF + FOOT_X) / 2.0       # x centre of every room in this wing
+	var room_w := FOOT_X - CORR_HALF                 # room width along x
+	var inward := dir                                # +dir points deeper into the room
+	var face_pos_x := dir < 0.0                      # corridor-side signs face the corridor
 
-	# One continuous corridor wall with a door gap per room
+	# --- one continuous corridor wall with a clean doorway per room ---
 	var z := -FOOT_Z
-	for i in range(subj_list.size()):
-		var zc: float = ROOM_Z[i]
+	for i in range(ROOMS_PER_SIDE):
+		var zc := -FOOT_Z + ROOM_DEPTH * (i + 0.5)
 		var lo := zc - DOOR_W / 2.0
 		var seg := lo - z
 		if seg > 0.05:
-			_add_box(self, Vector3(WALL_T, WALL_H, seg), Vector3(corridor_x, WALL_H / 2, z + seg / 2.0), WOOD)
-		# lintel above the doorway (open doorway — no door slab)
-		_add_box(self, Vector3(WALL_T, WALL_H - DOOR_H, DOOR_W), Vector3(corridor_x, (DOOR_H + WALL_H) / 2.0, zc), WOOD)
-		# doorway side jambs for a clean framed opening
-		_add_box(self, Vector3(WALL_T + 0.12, DOOR_H, 0.18), Vector3(corridor_x, DOOR_H / 2.0, zc - DOOR_W / 2.0), WOOD_DARK)
-		_add_box(self, Vector3(WALL_T + 0.12, DOOR_H, 0.18), Vector3(corridor_x, DOOR_H / 2.0, zc + DOOR_W / 2.0), WOOD_DARK)
-		_build_sign(corridor_x, zc, subj_list[i].name, subj_list[i].color, face_pos_x)
+			_add_box(self, Vector3(WALL_T, WALL_H, seg), Vector3(inner_x, WALL_H / 2, z + seg / 2.0), WALL_C)
+		# lintel above the open doorway
+		_add_box(self, Vector3(WALL_T, WALL_H - DOOR_H, DOOR_W), Vector3(inner_x, (DOOR_H + WALL_H) / 2.0, zc), WALL_C)
+		# framed jambs
+		_add_box(self, Vector3(WALL_T + 0.12, DOOR_H, 0.18), Vector3(inner_x, DOOR_H / 2.0, zc - DOOR_W / 2.0), WOOD_DARK)
+		_add_box(self, Vector3(WALL_T + 0.12, DOOR_H, 0.18), Vector3(inner_x, DOOR_H / 2.0, zc + DOOR_W / 2.0), WOOD_DARK)
+		_build_sign(inner_x, zc, subj_list[i].name, face_pos_x)
 		z = zc + DOOR_W / 2.0
 	var last := FOOT_Z - z
 	if last > 0.05:
-		_add_box(self, Vector3(WALL_T, WALL_H, last), Vector3(corridor_x, WALL_H / 2, z + last / 2.0), WOOD)
+		_add_box(self, Vector3(WALL_T, WALL_H, last), Vector3(inner_x, WALL_H / 2, z + last / 2.0), WALL_C)
 
-	# Each classroom: full dividing walls + a seated teacher + chairs + light
-	var inward := -1.0 if x_outer < x_corridor else 1.0   # +x dir pointing into the room
-	for i in range(subj_list.size()):
+	# --- shared dividing walls so the 4 rooms sit flush (no in-between pockets) ---
+	for j in range(1, ROOMS_PER_SIDE):
+		var zdiv := -FOOT_Z + ROOM_DEPTH * j
+		_add_box(self, Vector3(room_w, WALL_H, WALL_T), Vector3(cx, WALL_H / 2, zdiv), WALL_C)
+
+	# --- identical fit-out in every room ---
+	for i in range(ROOMS_PER_SIDE):
 		var s = subj_list[i]
-		var zc: float = ROOM_Z[i]
-		var z0 := zc - ROOM_DEPTH / 2.0
-		var z1 := zc + ROOM_DEPTH / 2.0
-		# north & south classroom walls (fully enclose the room)
-		_add_box(self, Vector3(room_w, WALL_H, WALL_T), Vector3((x_lo + x_hi) / 2.0, WALL_H / 2, z0), WOOD)
-		_add_box(self, Vector3(room_w, WALL_H, WALL_T), Vector3((x_lo + x_hi) / 2.0, WALL_H / 2, z1), WOOD)
-		var cx := (x_lo + x_hi) / 2.0
-		_build_chalkboard(cx, zc, inward, s.name, s.color)
+		var zc := -FOOT_Z + ROOM_DEPTH * (i + 0.5)
+		_build_chalkboard(cx, zc, inward, s.name)
 		_build_classroom(s.name, s.color, cx, zc, inward, face_pos_x)
-		_add_ceiling_light(Vector3(cx, WALL_H - 0.6, zc), s.color.lightened(0.3), 3.0, 14.0)
+		_add_ceiling_light(Vector3(cx, WALL_H - 0.6, zc), ROOM_LIGHT, 3.2, 16.0)
 
 func _build_classroom(sname: String, c: Color, cx: float, zc: float, inward: float, face_pos_x: bool) -> void:
 	# inward = +x direction pointing DEEPER into the room (away from corridor)
@@ -385,9 +446,9 @@ func _build_classroom(sname: String, c: Color, cx: float, zc: float, inward: flo
 	for sx in [-0.5, 0.5]:
 		for sz in [-1.0, 1.0]:
 			_add_box(desk, Vector3(0.1, 0.9, 0.1), Vector3(sx, 0.46, sz), WOOD_DARK, false)   # legs
-	# a couple of books + an apple on the desk (cute clutter)
-	_add_box(desk, Vector3(0.3, 0.08, 0.45), Vector3(inward * 0.2, 1.0, 0.6), c.darkened(0.1), false)
-	_add_box(desk, Vector3(0.28, 0.07, 0.42), Vector3(inward * 0.2, 1.08, 0.62), c.lightened(0.2), false)
+	# a couple of books + an apple on the desk (cute clutter, neutral tones)
+	_add_box(desk, Vector3(0.3, 0.08, 0.45), Vector3(inward * 0.2, 1.0, 0.6), Color(0.50, 0.45, 0.40), false)
+	_add_box(desk, Vector3(0.28, 0.07, 0.42), Vector3(inward * 0.2, 1.08, 0.62), Color(0.78, 0.76, 0.72), false)
 	var apple := MeshInstance3D.new()
 	var am := SphereMesh.new(); am.radius = 0.08; am.height = 0.16
 	apple.mesh = am; apple.material_override = _make_material(Color(0.85, 0.2, 0.2))
@@ -413,16 +474,16 @@ func _build_classroom(sname: String, c: Color, cx: float, zc: float, inward: flo
 	teacher.position = Vector3(teacher_x, 0, zc)
 	teacher.rotation.y = face_student
 	add_child(teacher)
-	_build_teacher(teacher, c)
+	_build_teacher(teacher, TEACHER_CLOTH)
 
-	# floating subject sign + bobbing "speak" icon above the teacher
+	# floating subject sign + bobbing "speak" icon above the teacher (neutral)
 	var sign := Label3D.new()
 	sign.text = sname
 	sign.font_size = 76
 	sign.position = Vector3(teacher_x, 2.75, zc)
-	sign.modulate = c
+	sign.modulate = Color(0.16, 0.17, 0.21)
 	sign.outline_size = 22
-	sign.outline_modulate = Color.BLACK
+	sign.outline_modulate = Color(0.96, 0.96, 0.96)
 	sign.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	add_child(sign)
 	var icon := Label3D.new()
@@ -486,9 +547,9 @@ func _build_teacher(t: Node3D, cloth: Color) -> void:
 		_add_box(t, Vector3(0.15, 0.5, 0.15), Vector3(ax, 0.25, 0.5), legc, false)
 		_add_box(t, Vector3(0.18, 0.1, 0.28), Vector3(ax, 0.05, 0.6), Color(0.13, 0.09, 0.07), false)
 
-func _build_chalkboard(cx: float, zc: float, inward: float, sname: String, c: Color) -> void:
+func _build_chalkboard(cx: float, zc: float, inward: float, sname: String) -> void:
 	# mounted flat on the outer wall (perpendicular to x) behind the teacher
-	var bx := cx + inward * 5.6
+	var bx := cx + inward * 6.0
 	var face_student := atan2(-inward, 0.0)   # yaw so text faces the room
 	_add_box(self, Vector3(0.12, 1.95, 4.7), Vector3(bx + inward * 0.04, 2.6, zc), WOOD_DARK, false)   # frame
 	_add_box(self, Vector3(0.08, 1.75, 4.45), Vector3(bx, 2.6, zc), Color(0.12, 0.16, 0.12), false)    # slate
@@ -505,7 +566,7 @@ func _build_chalkboard(cx: float, zc: float, inward: float, sname: String, c: Co
 	sub.text = "~ Oral Examination ~"
 	sub.font_size = 30
 	sub.position = Vector3(bx - inward * 0.07, 2.2, zc)
-	sub.modulate = c.lightened(0.3)
+	sub.modulate = Color(0.82, 0.88, 0.82)
 	sub.rotation.y = face_student
 	add_child(sub)
 
@@ -535,33 +596,160 @@ func _build_door(wall_x: float, zc: float, face_pos_x: bool) -> void:
 
 	pivot.rotation_degrees.y = 68.0 if face_pos_x else -68.0
 
-func _build_sign(wall_x: float, zc: float, sname: String, c: Color, face_pos_x: bool) -> void:
+func _build_sign(wall_x: float, zc: float, sname: String, face_pos_x: bool) -> void:
 	var y := 4.4
 	var off := 0.32 if face_pos_x else -0.32
-	# wooden plaque
+	var yaw := 90.0 if face_pos_x else -90.0
+	# name plaque over the doorway
 	_add_box(self, Vector3(0.12, 1.1, 3.4), Vector3(wall_x + off * 0.5, y, zc), WOOD_DARK, false)
-	# engraved name
+	# engraved subject name (neutral, not colour-coded)
 	var lbl := Label3D.new()
 	lbl.text = sname
 	lbl.font_size = 40
 	lbl.width = 600
 	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
 	lbl.position = Vector3(wall_x + off, y, zc)
-	lbl.modulate = c
+	lbl.modulate = Color(0.96, 0.95, 0.90)
 	lbl.outline_size = 10
 	lbl.outline_modulate = Color.BLACK
-	lbl.rotation_degrees.y = 90.0 if face_pos_x else -90.0
+	lbl.rotation_degrees.y = yaw
 	add_child(lbl)
-	# "ROOM" tag plate
+	# "CLASSROOM" tag plate
 	var tag := Label3D.new()
 	tag.text = "CLASSROOM"
 	tag.font_size = 18
 	tag.position = Vector3(wall_x + off, y + 0.62, zc)
-	tag.modulate = Color(0.95, 0.9, 0.7)
+	tag.modulate = Color(0.86, 0.86, 0.86)
 	tag.outline_size = 6
 	tag.outline_modulate = Color.BLACK
-	tag.rotation_degrees.y = 90.0 if face_pos_x else -90.0
+	tag.rotation_degrees.y = yaw
 	add_child(tag)
+	# subject doodle board beside the door at eye level
+	_build_doodle(sname, wall_x + off, 2.7, zc + DOOR_W / 2.0 + 1.6, face_pos_x)
+
+# ===========================================================================
+#  SUBJECT DOODLES  (little 3-D icons mounted on the corridor wall)
+# ===========================================================================
+func _dplate(px: float, y: float, z: float, sy: float, sz: float, c: Color, em := 0.0, th := 0.07) -> void:
+	# a thin relief plate on the wall (thin in x, sized in y and z)
+	_add_box(self, Vector3(th, sy, sz), Vector3(px, y, z), c, false, em)
+
+func _dmesh(px: float, y: float, z: float, mesh: Mesh, c: Color, em := 0.0) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = _make_material(c, em)
+	mi.position = Vector3(px, y, z)
+	add_child(mi)
+	return mi
+
+func _dcaption(subject: String, px: float, y: float, z: float, face_pos_x: bool) -> void:
+	if not DOODLE_CAPTION.has(subject):
+		return
+	var l := Label3D.new()
+	l.text = DOODLE_CAPTION[subject]
+	l.font_size = 56
+	l.modulate = Color(0.14, 0.15, 0.2)
+	l.outline_size = 8
+	l.outline_modulate = Color(0.97, 0.97, 0.97)
+	l.position = Vector3(px + (0.06 if face_pos_x else -0.06), y, z)
+	l.rotation_degrees.y = 90.0 if face_pos_x else -90.0
+	add_child(l)
+
+func _build_doodle(subject: String, ox: float, oy: float, oz: float, face_pos_x: bool) -> void:
+	var s := 1.0 if face_pos_x else -1.0     # +x points toward the corridor for the left wing
+	var px := ox + s * 0.08                  # doodle sits proud of the wall
+	# light backing board
+	_add_box(self, Vector3(0.06, 1.8, 1.8), Vector3(ox + s * 0.02, oy, oz), Color(0.97, 0.97, 0.95), false)
+	match subject:
+		"Chemistry":        _doodle_chem(px, oy, oz, s)
+		"Physics":          _doodle_phys(px, oy, oz)
+		"Biology":          _doodle_bio(px, oy, oz, s)
+		"Mathematics":      _dcaption(subject, px, oy, oz, face_pos_x)
+		"History":          _doodle_history(px, oy, oz, s, face_pos_x)
+		"Literature":       _doodle_lit(px, oy, oz, s)
+		"Computer Science": _doodle_cs(px, oy, oz, s)
+		"Economics":        _doodle_econ(px, oy, oz, s, face_pos_x)
+
+func _doodle_chem(px: float, y: float, z: float, s: float) -> void:
+	# Erlenmeyer flask with green reagent + a blue test tube
+	var cone := CylinderMesh.new(); cone.top_radius = 0.07; cone.bottom_radius = 0.34; cone.height = 0.55
+	_dmesh(px, y - 0.05, z + 0.18, cone, Color(0.78, 0.88, 0.92), 0.05)
+	var liq := CylinderMesh.new(); liq.top_radius = 0.22; liq.bottom_radius = 0.30; liq.height = 0.20
+	_dmesh(px + s * 0.04, y - 0.18, z + 0.18, liq, Color(0.20, 0.85, 0.42), 0.55)
+	var neck := CylinderMesh.new(); neck.top_radius = 0.07; neck.bottom_radius = 0.07; neck.height = 0.26
+	_dmesh(px, y + 0.30, z + 0.18, neck, Color(0.80, 0.90, 0.94), 0.05)
+	var tube := CylinderMesh.new(); tube.top_radius = 0.07; tube.bottom_radius = 0.07; tube.height = 0.52
+	_dmesh(px, y - 0.04, z - 0.45, tube, Color(0.80, 0.90, 0.94), 0.05)
+	var tliq := CylinderMesh.new(); tliq.top_radius = 0.065; tliq.bottom_radius = 0.065; tliq.height = 0.22
+	_dmesh(px + s * 0.04, y - 0.16, z - 0.45, tliq, Color(0.25, 0.55, 0.95), 0.55)
+
+func _doodle_phys(px: float, y: float, z: float) -> void:
+	# nucleus + three orbit rings + a couple of electrons
+	var nuc := SphereMesh.new(); nuc.radius = 0.13; nuc.height = 0.26
+	_dmesh(px, y, z, nuc, Color(0.95, 0.45, 0.20), 0.6)
+	for ang in [0.0, 60.0, 120.0]:
+		var ring := TorusMesh.new(); ring.inner_radius = 0.42; ring.outer_radius = 0.47
+		var mi := _dmesh(px, y, z, ring, Color(0.45, 0.70, 1.0), 0.3)
+		mi.rotation_degrees = Vector3(ang, 0, 90)   # tilt each orbit, face the corridor
+		mi.scale = Vector3(1.0, 1.0, 0.5)            # elliptical orbits
+	var e := SphereMesh.new(); e.radius = 0.06; e.height = 0.12
+	_dmesh(px + 0.05, y + 0.34, z + 0.18, e, Color(0.30, 0.85, 1.0), 0.7)
+	_dmesh(px + 0.05, y - 0.30, z - 0.22, e, Color(0.30, 0.85, 1.0), 0.7)
+
+func _doodle_bio(px: float, y: float, z: float, s: float) -> void:
+	# potted plant with three leaves
+	var pot := CylinderMesh.new(); pot.top_radius = 0.22; pot.bottom_radius = 0.16; pot.height = 0.26
+	_dmesh(px, y - 0.34, z, pot, Color(0.72, 0.38, 0.24))
+	var soil := CylinderMesh.new(); soil.top_radius = 0.20; soil.bottom_radius = 0.20; soil.height = 0.05
+	_dmesh(px + s * 0.02, y - 0.22, z, soil, Color(0.25, 0.16, 0.10))
+	_dplate(px, y + 0.05, z, 0.5, 0.06, Color(0.25, 0.60, 0.25))   # stem
+	var leaf := SphereMesh.new(); leaf.radius = 0.15; leaf.height = 0.20
+	var l1 := _dmesh(px + s * 0.03, y + 0.02, z + 0.18, leaf, Color(0.30, 0.72, 0.32)); l1.scale = Vector3(0.5, 0.55, 1.0)
+	var l2 := _dmesh(px + s * 0.03, y + 0.20, z - 0.16, leaf, Color(0.34, 0.78, 0.36)); l2.scale = Vector3(0.5, 0.55, 1.0)
+	var l3 := _dmesh(px + s * 0.03, y + 0.34, z + 0.04, leaf, Color(0.30, 0.72, 0.32)); l3.scale = Vector3(0.5, 0.75, 0.8)
+
+func _doodle_history(px: float, y: float, z: float, s: float, face_pos_x: bool) -> void:
+	# a little sailing ship + the date 1492
+	_dplate(px, y - 0.30, z, 0.05, 0.95, Color(0.30, 0.50, 0.80))   # waterline
+	_dplate(px, y - 0.14, z, 0.18, 0.72, Color(0.45, 0.28, 0.14))   # hull
+	_dplate(px, y - 0.04, z, 0.10, 0.55, Color(0.52, 0.33, 0.17))   # deck
+	_dplate(px, y + 0.24, z, 0.58, 0.05, Color(0.30, 0.20, 0.10))   # mast
+	_dplate(px + s * 0.03, y + 0.26, z + 0.16, 0.42, 0.30, Color(0.95, 0.95, 0.92))  # sail
+	_dcaption("History", px, y - 0.62, z, face_pos_x)
+
+func _doodle_lit(px: float, y: float, z: float, s: float) -> void:
+	# a neat stack of books + one standing volume
+	var covers := [Color(0.55, 0.20, 0.18), Color(0.18, 0.30, 0.52), Color(0.50, 0.42, 0.20)]
+	var yy := y - 0.24
+	for i in range(3):
+		var w: float = 0.62 - 0.05 * i
+		_add_box(self, Vector3(0.34, 0.09, w), Vector3(px, yy, z + 0.03 * i), covers[i], false)
+		_add_box(self, Vector3(0.30, 0.05, w - 0.05), Vector3(px - s * 0.03, yy + 0.01, z + 0.03 * i), Color(0.95, 0.93, 0.86), false)
+		yy += 0.16
+	_add_box(self, Vector3(0.30, 0.44, 0.10), Vector3(px, y + 0.34, z - 0.22), Color(0.28, 0.46, 0.30), false)
+
+func _doodle_cs(px: float, y: float, z: float, s: float) -> void:
+	# glowing monitor on a stand + a mouse
+	_dplate(px, y + 0.10, z, 0.55, 0.75, Color(0.12, 0.12, 0.14), 0.0, 0.10)        # bezel
+	_dplate(px + s * 0.07, y + 0.10, z, 0.44, 0.64, Color(0.20, 0.55, 0.95), 0.6)   # screen
+	_dplate(px, y - 0.26, z, 0.20, 0.08, Color(0.20, 0.20, 0.22))                   # neck
+	_dplate(px, y - 0.36, z, 0.04, 0.32, Color(0.20, 0.20, 0.22))                   # base
+	_add_box(self, Vector3(0.22, 0.10, 0.16), Vector3(px, y - 0.34, z + 0.50), Color(0.85, 0.85, 0.88), false)  # mouse
+	_dplate(px, y - 0.34, z + 0.34, 0.03, 0.18, Color(0.30, 0.30, 0.30))            # cable
+
+func _doodle_econ(px: float, y: float, z: float, s: float, face_pos_x: bool) -> void:
+	# rising bar chart + a small stack of gold coins + a "$"
+	var bh := [0.26, 0.42, 0.60]
+	for i in range(3):
+		var h: float = bh[i]
+		_add_box(self, Vector3(0.18, h, 0.16), Vector3(px, y - 0.40 + h / 2.0, z - 0.28 + 0.22 * i), Color(0.25, 0.60, 0.85), false, 0.15)
+	var yy := y - 0.32
+	for i in range(3):
+		var coin := CylinderMesh.new(); coin.top_radius = 0.16; coin.bottom_radius = 0.16; coin.height = 0.05
+		var mi := _dmesh(px, yy, z + 0.46, coin, Color(0.95, 0.78, 0.25), 0.3)
+		mi.rotation_degrees = Vector3(0, 0, 90)   # face the coin toward the corridor
+		yy += 0.07
+	_dcaption("Economics", px, y + 0.42, z, face_pos_x)
 
 func _build_player() -> void:
 	player = CharacterBody3D.new()
